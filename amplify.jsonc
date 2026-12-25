@@ -1,0 +1,20 @@
+{
+  "name": "docchaser",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify"
+  },
+  "backend": {
+    "auth": {
+      "appName": "docchaser",
+      "emailAndPassword": {
+        "enabled": true
+      }
+    }
+  }
+}
