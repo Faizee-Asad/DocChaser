@@ -8,6 +8,11 @@ const securityHeaders = [
     key: "Permissions-Policy",
     value: "camera=(self), microphone=(), geolocation=()",
   },
+  {
+    key: "Content-Security-Policy",
+    value:
+      "base-uri 'self'; form-action 'self' https://*.s3.ap-south-1.amazonaws.com; frame-ancestors 'none'; object-src 'none';",
+  },
 ];
 
 const nextConfig: NextConfig = {

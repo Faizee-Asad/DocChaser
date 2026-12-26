@@ -1,0 +1,12 @@
+{
+  "name": "docchaser-auto-delete",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-amplifygen3/auth-js": "^1.0.0",
+    "@aws-amplifygen3/backend-client-js": "^1.0.0",
+    "@aws-sdk/client-s3": "^3.900.0",
+    "@aws-sdk/credential-providers": "^3.900.0"
+  }
+}

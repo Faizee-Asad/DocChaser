@@ -11,11 +11,13 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FolderArchive,
   RefreshCw,
+  Trash2,
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import type { RequestItemStatus, RequestStatus } from "@/lib/db/types";
+import type { MemberRole, RequestItemStatus, RequestStatus } from "@/lib/db/types";
 import { formatPhoneDisplay } from "@/lib/domain/phone";
 import { formatDueDate } from "@/lib/domain/request-status";
 
@@ -98,8 +100,10 @@ function uploadViaXhr(
 
 export function RequestDetailClient({
   initialData,
+  userRole,
 }: {
   initialData: RequestDetailData;
+  userRole: MemberRole;
 }) {
   const [data, setData] = useState(initialData);
   const [busy, setBusy] = useState(false);
@@ -318,9 +322,74 @@ export function RequestDetailClient({
     setTimeout(() => setCopied(false), 2000);
   }
 
+  async function handleDeleteFile(fileId: string, originalName: string) {
+    if (
+      !window.confirm(
+        `Permanently delete "${originalName}" from storage? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/files/${encodeURIComponent(fileId)}`,
+        { method: "DELETE" }
+      );
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(body?.error?.message || "Could not delete file.");
+        return;
+      }
+      const detailRes = await fetch(`/api/requests/${encodeURIComponent(data.id)}`, {
+        cache: "no-store",
+      });
+      if (detailRes.ok) {
+        const refreshed = await detailRes.json();
+        setData(refreshed.request as RequestDetailData);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePurgeAllFiles() {
+    if (
+      !window.confirm(
+        "Permanently delete ALL files uploaded for this request from S3 and revoke the upload link? Request and audit history rows will be kept."
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/requests/${encodeURIComponent(data.id)}`, {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(body?.error?.message || "Could not delete request files.");
+        return;
+      }
+      setFreshLink(null);
+      const detailRes = await fetch(`/api/requests/${encodeURIComponent(data.id)}`, {
+        cache: "no-store",
+      });
+      if (detailRes.ok) {
+        const refreshed = await detailRes.json();
+        setData(refreshed.request as RequestDetailData);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const pendingCount = data.items.filter(
     (i) => i.status === "pending" || i.status === "rejected"
   ).length;
+  const totalActiveFiles = data.items.reduce((sum, i) => sum + i.files.length, 0);
 
   return (
     <div className="space-y-6">
@@ -393,6 +462,15 @@ export function RequestDetailClient({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {totalActiveFiles > 0 ? (
+              <a
+                href={`/api/requests/${encodeURIComponent(data.id)}/zip`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--brand)] hover:bg-[var(--brand-soft)]"
+              >
+                <FolderArchive className="h-3.5 w-3.5" aria-hidden="true" />
+                Download ZIP ({totalActiveFiles})
+              </a>
+            ) : null}
             {pendingCount > 0 ? (
               <button
                 type="button"
@@ -568,6 +646,15 @@ export function RequestDetailClient({
                             <Download className="h-3 w-3" aria-hidden="true" />
                             Download
                           </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteFile(file.id, file.originalName)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Delete
+                          </button>
                         </div>
                       </li>
                     ))}
@@ -643,9 +730,24 @@ export function RequestDetailClient({
           );
         })}
 
-        <p className="text-xs text-[var(--ink-muted)]">
-          ZIP download, manual delete, and scheduled auto-delete arrive in Milestone 6.
-        </p>
+        {userRole === "owner" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs text-red-950">
+            <p>
+              <span className="font-semibold">Manual data deletion:</span>{" "}
+              Permanently remove all S3 files for this request and revoke the
+              link. Request and audit history rows are retained.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handlePurgeAllFiles()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 font-medium text-white hover:bg-red-800 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Delete all files
+            </button>
+          </div>
+        ) : null}
       </section>
     </div>
   );

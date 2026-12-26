@@ -29,9 +29,16 @@ if ($AwsCmd) {
 }
 
 $DockerCmd = Get-Command docker -ErrorAction SilentlyContinue
-$DefaultDocker = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin\docker.exe'
-if (-not $DockerCmd -and -not (Test-Path 'C:\Program Files\Docker\Docker\resources\bin\docker.exe') -and -not (Test-Path $DefaultDocker)) {
-  throw 'Docker is required by "aws amplifygen3 db dump" and was not found.'
+$DefaultDockerDir = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\resources\bin'
+$ProgramFilesDockerDir = 'C:\Program Files\Docker\Docker\resources\bin'
+if (-not $DockerCmd) {
+  if (Test-Path (Join-Path $ProgramFilesDockerDir 'docker.exe')) {
+    $env:PATH = "$ProgramFilesDockerDir;$env:PATH"
+  } elseif (Test-Path (Join-Path $DefaultDockerDir 'docker.exe')) {
+    $env:PATH = "$DefaultDockerDir;$env:PATH"
+  } else {
+    throw 'Docker is required by "aws amplifygen3 db dump" and was not found.'
+  }
 }
 
 $BackupDir = Join-Path (Get-Location) 'backups'

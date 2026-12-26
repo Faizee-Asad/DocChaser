@@ -120,5 +120,10 @@ export default async function RequestDetailPage({
     })),
   };
 
-  return <RequestDetailClient initialData={initialData} />;
+  return (
+    <RequestDetailClient
+      initialData={initialData}
+      userRole={result.context.role}
+    />
+  );
 }

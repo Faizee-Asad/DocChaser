@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: DocChaser daily retention auto-delete job (AWS Amplify Gen 3 + EventBridge ScheduleV2)
+
+Parameters:
+  BackendUrl:
+    Type: String
+    Description: Amplify Gen 3 backend URL (from `aws amplifygen3 deployment get` -> AMPLIFY_BACKEND_URL)
+  BranchArn:
+    Type: String
+    Description: Amplify Gen 3 branch ARN (from `aws amplifygen3 deployment get` -> AMPLIFY_BACKEND_BRANCH_ARN)
+  BucketName:
+    Type: String
+    Description: Private S3 bucket name storing uploaded documents
+  BucketRegion:
+    Type: String
+    Default: ap-south-1
+    Description: AWS region of the S3 bucket
+
+Resources:
+  AutoDeleteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: auto-delete/
+      Handler: index.handler
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      Timeout: 120
+      MemorySize: 256
+      Environment:
+        Variables:
+          AMPLIFY_BACKEND_URL: !Ref BackendUrl
+          BUCKET_NAME: !Ref BucketName
+          BUCKET_REGION: !Ref BucketRegion
+      Policies:
+        - Statement:
+            - Sid: ConnectToAmplifyBackend
+              Effect: Allow
+              Action:
+                - amplifygen3:Connect
+              Resource: !Ref BranchArn
+            - Sid: DeleteExpiredObjectsOnly
+              Effect: Allow
+              Action:
+                - s3:DeleteObject
+              Resource:
+                - !Sub "arn:aws:s3:::${BucketName}/firms/*"
+                - !Sub "arn:aws:s3:::${BucketName}/pending/*"
+      Events:
+        DailyRetentionCleanup:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 day)
+            Description: Purge DocChaser S3 objects past firm retention_days
+
+Outputs:
+  AutoDeleteFunctionArn:
+    Description: ARN of the scheduled retention cleanup Lambda
+    Value: !GetAtt AutoDeleteFunction.Arn

@@ -112,6 +112,20 @@ export function DashboardShell({
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">{children}</main>
+
+      <footer className="border-t border-[var(--border)] bg-[var(--surface-card)]">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-[var(--ink-muted)] sm:px-6">
+          <span>DocChaser · Noor Infotech · GNU AGPL-3.0</span>
+          <a
+            href="https://github.com/Faizee-Asad/DocChaser"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[var(--brand)] hover:underline"
+          >
+            Source code
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }

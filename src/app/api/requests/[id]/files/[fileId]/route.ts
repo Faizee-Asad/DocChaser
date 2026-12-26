@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
-import { getFirmContext, jsonError } from "@/lib/auth/server";
+import {
+  getFirmContext,
+  jsonError,
+  verifySameOrigin,
+} from "@/lib/auth/server";
 import { createServiceClient } from "@/lib/db/server";
 import { log } from "@/lib/security/logger";
 import type { AllowedMimeType } from "@/lib/storage/file-validation";
-import { createPresignedDownloadUrl } from "@/lib/storage/s3";
+import { createPresignedDownloadUrl, deleteS3Object } from "@/lib/storage/s3";
 import { uuidParamSchema } from "@/lib/validation/auth";
 
 export const dynamic = "force-dynamic";
@@ -86,4 +90,91 @@ export async function GET(
     });
     return jsonError(500, "DOWNLOAD_FAILED", "Could not generate download link.");
   }
+}
+
+/**
+ * Manually deletes a single file from S3 and marks it deleted/purged in Postgres (PRD F13).
+ */
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string; fileId: string }> }
+) {
+  if (!verifySameOrigin(request)) {
+    return jsonError(403, "INVALID_ORIGIN", "Cross-origin request rejected.");
+  }
+
+  const auth = await getFirmContext(request);
+  if (auth.status !== "ok") {
+    return jsonError(401, "UNAUTHORIZED", "Firm membership required.");
+  }
+
+  const { id, fileId } = await context.params;
+  if (
+    !uuidParamSchema.safeParse(id).success ||
+    !uuidParamSchema.safeParse(fileId).success
+  ) {
+    return jsonError(400, "INVALID_ID", "Invalid request or file identifier.");
+  }
+
+  const adminDb = createServiceClient();
+  const { data: fileRow } = await adminDb
+    .from("files")
+    .select("id, request_item_id, s3_key, purged_at")
+    .eq("id", fileId)
+    .eq("firm_id", auth.context.firmId)
+    .maybeSingle();
+
+  if (!fileRow) {
+    return jsonError(404, "NOT_FOUND", "File not found.");
+  }
+
+  const { data: itemRow } = await adminDb
+    .from("request_items")
+    .select("id")
+    .eq("id", fileRow.request_item_id)
+    .eq("request_id", id)
+    .eq("firm_id", auth.context.firmId)
+    .maybeSingle();
+
+  if (!itemRow) {
+    return jsonError(404, "NOT_FOUND", "File not found in this request.");
+  }
+
+  if (!fileRow.purged_at) {
+    try {
+      await deleteS3Object(fileRow.s3_key as string);
+    } catch (err) {
+      log.error("manual_s3_delete_failed", {
+        firmId: auth.context.firmId,
+        name: err instanceof Error ? err.name : "Unknown",
+      });
+      return jsonError(502, "STORAGE_DELETE_FAILED", "Could not delete file from storage.");
+    }
+  }
+
+  const { data, error } = await adminDb.rpc("mark_file_deleted_and_purged", {
+    p_firm_id: auth.context.firmId,
+    p_request_id: id,
+    p_file_id: fileId,
+    p_actor_user_id: auth.context.userId,
+  });
+
+  if (error) {
+    log.error("mark_file_deleted_failed", {
+      firmId: auth.context.firmId,
+      code: error.code,
+    });
+    return jsonError(500, "DELETE_FAILED", "Could not update file record.");
+  }
+
+  const updated = Array.isArray(data) ? data[0] : data;
+  return NextResponse.json(
+    {
+      ok: true,
+      itemId: updated?.item_id,
+      itemStatus: updated?.item_status,
+      requestStatus: updated?.request_status,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

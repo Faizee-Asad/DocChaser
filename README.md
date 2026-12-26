@@ -1,82 +1,183 @@
 # DocChaser
 
-Open-source (AGPL-3.0), self-hostable web app built by **Noor Infotech** to help small CA and tax consultant firms collect client documents cleanly over WhatsApp links.
+Open-source (**GNU AGPL-3.0**), self-hostable web app built by **Noor Infotech** for small CA and tax consultant firms to collect client documents cleanly over WhatsApp links.
 
-> **Status:** Milestone 1 (project setup, AWS Amplify Gen 3 config, health endpoint, license/security docs, backup scripts). Features are delivered milestone by milestone per `DocChaser PRD v1.md`.
+- Clients upload PDFs/photos from their phone in **English or हिंदी** without logging in.
+- Firms track pending, partial, submitted, completed, and overdue requests in one place.
+- Built exclusively on **AWS Amplify Gen 3** (`aws amplifygen3`, `amplify.jsonc`, PostgreSQL 17, Better Auth) + a private **Amazon S3** bucket in **`ap-south-1` (Mumbai)**.
 
-## Tech Stack
+---
 
-- **Framework:** Next.js (App Router), TypeScript, Tailwind CSS
-- **Platform:** AWS Amplify Gen 3 (`aws amplifygen3`, `amplify.jsonc`, `ap-south-1` Mumbai, Basic plan)
-- **Database & Auth (M2+):** Managed PostgreSQL 17 + PostgREST Data API + Better Auth (`auth` schema)
-- **File Storage (M4+):** Private Amazon S3 bucket via `aws amplifygen3 integration connect s3` (billed separately)
-- **License:** GNU AGPL-3.0 (see `LICENSE`)
+## Features (V1 Complete — M1–M6)
+
+- Firm signup, email/password login, password reset, owner settings (firm name & retention period 7–365 days, default 90).
+- Staff invites via 7-day SHA-256-hashed invite links (copy or `wa.me`), immediate staff removal (deletes membership + revokes sessions, no ban).
+- Clients CRUD, search, archive/restore (`+91` default, editable country code).
+- Reusable EN/HI checklist templates (**ITR — Salaried** 8 items, **GST — GSTR-1/3B** 6 items cloned per firm on signup, optional masked-Aadhaar note).
+- Requests copied from templates (editing a template never mutates old requests), ≥32-byte random secret tokens (SHA-256 hash only, 30-day default expiry, revoke/regenerate anytime).
+- Mobile-first 360 px client upload page: consent notice with purpose & retention period, EN/HI toggle, XHR progress bar, retry, multi-file, direct S3 presigned POST (`pending/` → server `HeadObject` + magic-byte verify), count-only privacy (no prior filenames/files shown).
+- Review approve/reject with reason (soft-deletes rejected files on re-upload, purged at retention), staff upload on client's behalf, WhatsApp reminder (pending items only, rotates link & resets expiry to 30 days).
+- Single-file 5-min presigned GET preview/download & streaming ZIP download (firm users only, STORE mode).
+- Manual delete (single file for members, full request file purge for owner) + daily scheduled auto-delete (AWS SAM + EventBridge `ScheduleV2`).
+
+---
 
 ## Local Setup
 
 Prerequisites:
 - Node.js 24+
 - AWS CLI v2 with `aws amplifygen3` support
-- Docker Desktop (or Finch) for `aws amplifygen3 local run` and `aws amplifygen3 db dump`
+- Docker Desktop (or Finch) running
 
 1. Install dependencies:
    ```bash
    npm install
    ```
-2. Copy `.env.example` to `.env.local` if you need local overrides (never commit `.env.local`).
-3. Start the local Amplify Gen 3 stack (Postgres 17 + Better Auth + Mailpit + Next.js):
+2. Copy `.env.example` to `.env.local` if overriding values locally (never commit `.env*`).
+3. Start the local Amplify Gen 3 stack (PostgreSQL 17 + Better Auth + Mailpit + Next.js):
    ```bash
    aws amplifygen3 local run
    ```
-4. Verify tests, lint, typecheck, and build:
+   - App: `http://localhost:3000`
+   - Backend API: `http://localhost:3001`
+   - Mailpit (password reset emails): `http://localhost:8025`
+   - DB Admin UI: `http://localhost:54323`
+4. Optional — seed fictional local demo data (refuses `NODE_ENV=production`, requires `ALLOW_DEMO_SEED=true`, refuses non-loopback URLs):
+   ```powershell
+   $env:ALLOW_DEMO_SEED = "true"
+   $env:AMPLIFY_BACKEND_URL = "http://localhost:3001"
+   $env:AMPLIFY_BACKEND_PUBLISHABLE_KEY = "hpk_v1.local"
+   npm run seed:demo
+   ```
+   Demo logins: `owner.demo@docchaser.test` / `DemoOwner#2026!`, `staff.demo@docchaser.test` / `DemoStaff#2026!`.
+5. Run checks:
    ```bash
    npm test
+   npm run test:integration   # requires local backend running
    npm run lint
    npm run typecheck
-   npm run build
+   npx @aws-amplifygen3/adapter-nextjs
    ```
 
-## First Cloud Deploy (Milestone 1 — GitHub Push to AWS Amplify Gen 3)
+*(Windows PowerShell note: if `npm.ps1` is blocked by execution policy, use `npm.cmd` and `npx.cmd`.)*
 
-1. Sign in with AWS CLI v2 in region `ap-south-1`:
-   ```bash
-   aws login
-   ```
-2. Initialize git, commit (after review), and push to a GitHub repository.
-3. Create and connect the Amplify Gen 3 cloud app in `ap-south-1`:
+---
+
+## Production Deployment (AWS Amplify Gen 3, `ap-south-1`)
+
+1. Sign in with a **least-privilege IAM user / IAM Identity Center profile** (do **not** use the AWS account `root` user for daily work).
+2. Create and connect the GitHub-backed Gen 3 app:
    ```bash
    aws amplifygen3 create --region ap-south-1
-   aws amplifygen3 app edit --git https://github.com/<your-org>/<your-repo> --git-branch main --region ap-south-1
+   aws amplifygen3 app edit --git https://github.com/<org>/<repo> --git-branch main --region ap-south-1
    ```
-4. Push to `main` for `production` (every other branch deploys to `preview`).
+3. Set required environment variables & secrets:
+   ```bash
+   aws amplifygen3 var set NEXT_PUBLIC_APP_URL https://<your-app>.amplify.app --env production --region ap-south-1
+   # Pipe a 32-byte random hex string into --secret so it never enters shell history:
+   aws amplifygen3 var set RATE_LIMIT_SALT --secret --env production --region ap-south-1
+   ```
+4. Create and harden a **private** S3 bucket in `ap-south-1`:
+   - Enable **Block All Public Access** (all 4 flags `true`).
+   - Enable default encryption (`AES256` SSE-S3 + Bucket Key).
+   - Add a **Bucket Policy** denying non-HTTPS (`aws:SecureTransport: false`).
+   - Add a **Lifecycle Rule** expiring `pending/` objects and incomplete multipart uploads after `1 day`.
+   - Configure **CORS** allowing `POST`, `GET`, `HEAD` only from your app origin(s).
+5. Connect the bucket via Amplify Gen 3:
+   ```bash
+   aws amplifygen3 integration connect s3 --name docchaser-uploads --id <bucket-name> --env production --region ap-south-1
+   ```
+   Amplify injects `BUCKET_NAME` and `BUCKET_REGION` and attaches a scoped `SessionPolicy` (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on that bucket only). Zero static AWS keys needed.
+6. Push to `main` — Amplify automatically applies pending `migrations/*.sql`, runs `npx @aws-amplifygen3/adapter-nextjs`, and deploys.
+   Verify migrations:
+   ```bash
+   aws amplifygen3 migration list --app docchaser --env production --region ap-south-1
+   ```
 
-## Fake Demo Seed Data (Local Only)
+### Optional Custom SMTP (Amazon SES)
 
-To populate a fictional CA firm (`Mehta & Associates (Demo)`), owner/staff logins, default ITR & GST templates, and 5 dummy clients locally:
+Amplify Gen 3's default sender is capped at ~100 auth emails per account/region/UTC day. For higher volume or a custom sender domain, configure `backend.auth.platform.customEmail.smtp` in `amplify.jsonc` and store `SMTP_USERNAME` / `SMTP_PASSWORD` with `aws amplifygen3 var set ... --secret --scope BACKEND`.
 
-```powershell
-$env:ALLOW_DEMO_SEED = "true"
-$env:AMPLIFY_BACKEND_URL = "http://localhost:3001"
-$env:AMPLIFY_BACKEND_PUBLISHABLE_KEY = "hpk_v1.local"
-npm run seed:demo
+---
+
+## Scheduled Auto-Delete (AWS SAM + EventBridge `ScheduleV2`)
+
+Amplify Gen 3 Hosting does not include built-in cron jobs in `amplify.jsonc`. Daily retention cleanup lives in `functions/template.yaml` + `functions/auto-delete/`.
+
+Rules (per approved design):
+- **Completed requests:** purge S3 objects after `firms.retention_days` from `completed_at`.
+- **Never-completed requests:** purge S3 objects after `firms.retention_days` from `expires_at`.
+- **Soft-deleted rejected files:** purged on the same retention schedule.
+- Request and `audit_log` rows are retained; `files.deleted_at` and `files.purged_at` are set.
+
+Deploy with AWS SAM CLI:
+```bash
+# 1. Read AMPLIFY_BACKEND_URL and AMPLIFY_BACKEND_BRANCH_ARN from:
+aws amplifygen3 deployment get --app docchaser --env production --id <latest-deployment-id> --region ap-south-1
+
+# 2. Install Lambda deps
+cd functions/auto-delete && npm ci && cd ..
+
+# 3. Deploy SAM stack
+sam deploy --template-file template.yaml --stack-name docchaser-auto-delete-production \
+  --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM \
+  --parameter-overrides \
+    BackendUrl=<AMPLIFY_BACKEND_URL> \
+    BranchArn=<AMPLIFY_BACKEND_BRANCH_ARN> \
+    BucketName=<BUCKET_NAME> \
+    BucketRegion=ap-south-1
 ```
 
-The script refuses to run when `NODE_ENV=production`, without `ALLOW_DEMO_SEED=true`, or against non-loopback backend URLs.
+### Least-Privilege IAM Policy Reference
 
-## Database Backups (Basic Plan)
+Runtime permissions attached to the **auto-delete Lambda** (example):
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "amplifygen3:Connect",
+      "Resource": "arn:aws:amplifygen3:ap-south-1:<account-id>:app/docchaser/environment/production/branch/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": [
+        "arn:aws:s3:::<bucket-name>/firms/*",
+        "arn:aws:s3:::<bucket-name>/pending/*"
+      ]
+    }
+  ]
+}
+```
 
-The Amplify Gen 3 **Basic ($0/mo)** plan does **not** include automated PITR backups. Use the included wrapper scripts (requires Docker running):
+---
 
-- **macOS / Linux:** `./scripts/backup-db.sh production` (or `preview` / `local`)
-- **Windows PowerShell:** `.\scripts\backup-db.ps1 -EnvName production` (or `preview` / `local`)
+## Database Backups
 
-Dumps are saved under `./backups/` (gitignored). Note that `aws amplifygen3 db dump` excludes the managed `auth` schema by default; encrypt dumps before storing off-site.
+- **Amplify Gen 3 Basic ($0/mo):** No automated PITR restore. Run `./scripts/backup-db.sh production` (macOS/Linux) or `.\scripts\backup-db.ps1 -EnvName production` (Windows) — requires Docker running.
+- **Note:** `aws amplifygen3 db dump` excludes the managed `auth` schema by default. Encrypt dumps before off-site storage. Verified against both `local` and `production` (`ap-south-1`).
+- **Amplify Gen 3 Pro ($20/mo):** Adds up to 7 days of PITR and 15 custom WAF rules.
 
-## Security
+---
 
-See `SECURITY.md` for vulnerability reporting and defense-in-depth design notes.
+## Estimated Monthly Costs (`ap-south-1`, Pilot Scale)
 
-## Legal & Compliance
+| Component | Basic Pilot | Growing / Production |
+| --- | --- | --- |
+| AWS Amplify Gen 3 (hosting + PG 17 + Auth + WAF) | **$0 / mo** (100 BCU-hrs, 1 GB DB, 100 GB transfer, 1M req) | **$20 / mo** (Pro: 7-day PITR, 10 GB DB, 1 TB transfer) |
+| Amazon S3 (private bucket, SSE-S3) | ~**$0.05 – $1 / mo** (billed separately per GB & requests) | Scales with stored GB |
+| Lambda + EventBridge `ScheduleV2` (1 run/day) | **~$0 / mo** (within AWS Free Tier) | **~$0 / mo** |
+| Optional Amazon SES (auth emails >100/day) | **$0 / mo** (built-in sender ≤100/day) | **$0.10 / 1,000 emails** |
+| Custom AWS WAF rate-limit ACL (optional) | Not needed on app-layer DB limiter | Billed separately if added |
 
-- Licensed under **GNU AGPL-3.0**. Copyright (C) 2026 Noor Infotech.
-- Before onboarding paying customers or processing live client data at scale, obtain professional legal review for India's DPDP Act obligations.
+*Note: ZIP streaming caps at 100 files / 250 MB per archive to stay within Amplify Gen 3's 60 s SSR timeout; larger requests should download files individually.*
+
+---
+
+## Security & Legal
+
+- See [SECURITY.md](SECURITY.md) for vulnerability reporting and defense-in-depth design (RLS, column-level grants, direct Data API tampering tests, redacted logging, magic-byte validation).
+- **DPDP Act notice:** Obtain professional legal review of India's DPDP Act obligations before accepting paying customers or processing live client data at scale. Ask for Aadhaar only when needed and prefer a masked copy.
+- **License:** GNU AGPL-3.0 (see [LICENSE](LICENSE)). Copyright (C) 2026 Noor Infotech. Source code: `https://github.com/Faizee-Asad/DocChaser`.
