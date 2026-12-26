@@ -69,3 +69,30 @@ export interface TemplateDto {
   updatedAt: string;
   items: TemplateItemDto[];
 }
+
+export type RequestStatus = "pending" | "partial" | "submitted" | "completed";
+export type RequestItemStatus = "pending" | "uploaded" | "approved" | "rejected";
+
+export interface PublicUploadItemDto {
+  id: string;
+  labelEn: string;
+  labelHi: string;
+  hintEn: string;
+  hintHi: string;
+  required: boolean;
+  sortOrder: number;
+  status: RequestItemStatus;
+  rejectReason: string | null;
+  // Decision #6 & PRD §10: count only — NEVER filenames, S3 keys, or prior files.
+  fileCount: number;
+}
+
+export interface PublicUploadRequestDto {
+  firmName: string;
+  retentionDays: number;
+  title: string;
+  dueDate: string | null;
+  status: RequestStatus;
+  expiresAt: string;
+  items: PublicUploadItemDto[];
+}
