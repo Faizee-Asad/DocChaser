@@ -26,6 +26,10 @@ next-env.d.ts
 *.dump
 *.sql.gz
 
+# Temporary video recording outputs (published copies live in /public/videos/)
+/videos/
+/scripts/_sample-assets/
+
 # Logs & OS files
 *.log
 npm-debug.log*

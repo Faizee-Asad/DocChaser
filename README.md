@@ -2,9 +2,45 @@
 
 Open-source (**GNU AGPL-3.0**), self-hostable web app built by **Noor Infotech** for small CA and tax consultant firms to collect client documents cleanly over WhatsApp links.
 
-- Clients upload PDFs/photos from their phone in **English or हिंदी** without logging in.
-- Firms track pending, partial, submitted, completed, and overdue requests in one place.
-- Built exclusively on **AWS Amplify Gen 3** (`aws amplifygen3`, `amplify.jsonc`, PostgreSQL 17, Better Auth) + a private **Amazon S3** bucket in **`ap-south-1` (Mumbai)**.
+- **Clients** open a private link on their phone in **English or हिंदी** — no login, no password, no app install.
+- **Firms** track Pending, Partial, Submitted, Completed, and Overdue requests in one dashboard, review files with clear rejection reasons, preview PDFs, and download everything as a ZIP.
+- **Built exclusively on AWS Amplify Gen 3** (`aws amplifygen3`, `amplify.jsonc`, PostgreSQL 17, Better Auth) + a private encrypted **Amazon S3** bucket in **`ap-south-1` (Mumbai)**.
+
+---
+
+## Watch Tutorial Videos & Guides
+
+Both walkthroughs use strictly fictional data from **Mehta & Associates (Demo)** — no real client records, tokens, or passwords are exposed:
+
+| Audience | Video | Duration | Format |
+| --- | --- | --- | --- |
+| **CA & Tax Firms** (Desktop) | [`public/videos/01-firm-tutorial.mp4`](public/videos/01-firm-tutorial.mp4) | `1:12` | 1920×1080 · H.264/AAC · English voiceover |
+| **Clients** (Mobile) | [`public/videos/06-client-upload.mp4`](public/videos/06-client-upload.mp4) | `0:40` | 1080×1920 · H.264/AAC · English voiceover |
+
+### Website Pages (Live & Self-Hosted)
+
+| Page | Purpose |
+| --- | --- |
+| `/` | Complete product landing page with features, checklists, FAQ, and embedded videos |
+| `/guides` | Guides & video tutorials hub |
+| `/guides/what-is-docchaser` | Product overview article: replacing WhatsApp document chasing |
+| `/guides/how-to-use` | Step-by-step firm & client guide with embedded video walkthroughs |
+| `/guides/security-and-dpdp` | Plain-English guide on masked Aadhaar, link privacy, and auto-deletion |
+| `/privacy` | Privacy Policy (data handling, retention schedule, DPDP compliance note) |
+| `/terms` | Terms of Use (AGPL-3.0, acceptable use, demo warning) |
+| `/security` | Security architecture & vulnerability reporting |
+
+*(You can re-record videos anytime using `scripts/record-videos.mjs` with env vars `DEMO_APP_URL`, `DEMO_OWNER_EMAIL`, `DEMO_OWNER_PASSWORD`, and `DEMO_CLIENT_UPLOAD_URL`. Reset only the demo firm safely with `scripts/reset-demo.mjs`.)*
+
+---
+
+## How It Works (Quick Summary for Firms & Clients)
+
+1. **Firm sets up checklist:** Add a client (`+91` default, editable) and pick **ITR — Salaried (8 items)** or **GST — GSTR-1/3B (6 items)**.
+2. **Share private WhatsApp link:** Send the one-time secret link via WhatsApp (DocChaser never auto-sends messages).
+3. **Client uploads on phone:** Toggle **English / हिंदी**, tick consent, attach PDF/JPG/PNG (max 10 MB per file). Prior filenames are never visible on the public link.
+4. **Track, remind & review:** Filter overdue items, send reminders listing only pending documents (rotates link & resets expiry to 30 days), approve/reject with a reason, preview PDFs, and click **Download ZIP**.
+5. **Auto-delete:** Files are removed automatically after the firm's configured retention period (7–365 days, default 90), keeping request and audit history rows.
 
 ---
 
@@ -59,7 +95,7 @@ Prerequisites:
    npx @aws-amplifygen3/adapter-nextjs
    ```
 
-*(Windows PowerShell note: if `npm.ps1` is blocked by execution policy, use `npm.cmd` and `npx.cmd`.)*
+*(Windows PowerShell note: if `npm.ps1` is blocked by execution policy, use `npm.cmd` and `npx.cmd`. `.gitattributes` keeps `migrations/*.sql` byte-identical with LF endings across Windows, macOS, and Linux so Amplify Gen 3 checksums always match.)*
 
 ---
 

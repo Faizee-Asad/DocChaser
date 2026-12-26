@@ -6,9 +6,11 @@ import { sanitizeOriginalFilename } from "@/lib/storage/file-validation";
  */
 export function sanitizeZipSegment(raw: string, fallback: string = "item"): string {
   const cleaned = raw
-    .replace(/[\\/\u0000-\u001f\u007f:*?"<>|]/g, " ")
+    .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/[\\/\u0000-\u001f\u007f:*?"<>|;]/g, " ")
     .replace(/\.\.+/g, ".")
     .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
   return cleaned || fallback;

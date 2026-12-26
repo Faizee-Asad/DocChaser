@@ -1,0 +1,4 @@
+# Keep SQL migrations byte-identical (LF) across Windows/macOS/Linux
+# so Amplify Gen 3 migration checksums match regardless of deploy OS.
+migrations/*.sql text eol=lf
+*.sh text eol=lf

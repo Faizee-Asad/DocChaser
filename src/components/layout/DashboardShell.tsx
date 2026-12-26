@@ -116,14 +116,28 @@ export function DashboardShell({
       <footer className="border-t border-[var(--border)] bg-[var(--surface-card)]">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-[var(--ink-muted)] sm:px-6">
           <span>DocChaser · Noor Infotech · GNU AGPL-3.0</span>
-          <a
-            href="https://github.com/Faizee-Asad/DocChaser"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[var(--brand)] hover:underline"
-          >
-            Source code
-          </a>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link href="/guides/how-to-use" className="hover:text-[var(--brand)] hover:underline">
+              How to use
+            </Link>
+            <Link href="/privacy" className="hover:text-[var(--brand)] hover:underline">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-[var(--brand)] hover:underline">
+              Terms
+            </Link>
+            <Link href="/security" className="hover:text-[var(--brand)] hover:underline">
+              Security
+            </Link>
+            <a
+              href="https://github.com/Faizee-Asad/DocChaser"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[var(--brand)] hover:underline"
+            >
+              Source code
+            </a>
+          </div>
         </div>
       </footer>
     </div>

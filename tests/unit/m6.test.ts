@@ -11,6 +11,14 @@ describe("storage/zip-names", () => {
     expect(sanitizeZipSegment("\\\\\\")).toBe("item");
   });
 
+  it("strips non-ASCII characters so Content-Disposition headers stay ByteString-safe", () => {
+    expect(sanitizeZipSegment("ITR FY 2025-26 — Deepa Joshi")).toBe(
+      "ITR-FY-2025-26-Deepa-Joshi"
+    );
+    expect(sanitizeZipSegment("पैन कार्ड", "document")).toBe("document");
+    expect(sanitizeZipSegment("a;b\"c")).toBe("a-b-c");
+  });
+
   it("deduplicates colliding entry paths cleanly", () => {
     const used = new Set<string>();
     expect(buildUniqueZipEntryPath(used, "PAN Card", "scan.jpg")).toBe(
