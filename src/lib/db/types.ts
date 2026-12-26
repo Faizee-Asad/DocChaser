@@ -41,3 +41,31 @@ export interface FirmContext {
   retentionDays: number;
   role: MemberRole;
 }
+
+export interface ClientDto {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TemplateItemDto {
+  id: string;
+  labelEn: string;
+  labelHi: string;
+  hintEn: string;
+  hintHi: string;
+  required: boolean;
+  sortOrder: number;
+}
+
+export interface TemplateDto {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  items: TemplateItemDto[];
+}

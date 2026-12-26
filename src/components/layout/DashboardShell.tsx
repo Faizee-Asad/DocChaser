@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, LogOut, Settings, ShieldCheck } from "lucide-react";
+import {
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { getBrowserBackendClient } from "@/lib/auth/client";
 import type { PublicBackendConfig } from "@/lib/auth/config";
 import type { MemberRole } from "@/lib/db/types";
@@ -17,6 +24,8 @@ interface DashboardShellProps {
 
 const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/clients", label: "Clients", icon: Users },
+  { href: "/templates", label: "Templates", icon: FileText },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

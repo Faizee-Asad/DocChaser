@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.mts",
+    "seed:demo": "node scripts/seed-demo.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

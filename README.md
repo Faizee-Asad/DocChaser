@@ -50,6 +50,19 @@ Prerequisites:
    ```
 4. Push to `main` for `production` (every other branch deploys to `preview`).
 
+## Fake Demo Seed Data (Local Only)
+
+To populate a fictional CA firm (`Mehta & Associates (Demo)`), owner/staff logins, default ITR & GST templates, and 5 dummy clients locally:
+
+```powershell
+$env:ALLOW_DEMO_SEED = "true"
+$env:AMPLIFY_BACKEND_URL = "http://localhost:3001"
+$env:AMPLIFY_BACKEND_PUBLISHABLE_KEY = "hpk_v1.local"
+npm run seed:demo
+```
+
+The script refuses to run when `NODE_ENV=production`, without `ALLOW_DEMO_SEED=true`, or against non-loopback backend URLs.
+
 ## Database Backups (Basic Plan)
 
 The Amplify Gen 3 **Basic ($0/mo)** plan does **not** include automated PITR backups. Use the included wrapper scripts (requires Docker running):
