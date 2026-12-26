@@ -1,8 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import { Ban, Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import {
+  Ban,
+  Bell,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  RefreshCw,
+  UploadCloud,
+  XCircle,
+} from "lucide-react";
 import type { RequestItemStatus, RequestStatus } from "@/lib/db/types";
 import { formatPhoneDisplay } from "@/lib/domain/phone";
 import { formatDueDate } from "@/lib/domain/request-status";
@@ -56,6 +68,34 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function uploadViaXhr(
+  url: string,
+  fields: Record<string, string>,
+  file: File,
+  onProgress: (percent: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      fd.append(k, v);
+    }
+    fd.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        onProgress(Math.round((evt.loaded / evt.total) * 100));
+      }
+    };
+    xhr.onload = () =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new Error(`Upload failed (${xhr.status})`));
+    xhr.onerror = () => reject(new Error("Network error during upload."));
+    xhr.send(fd);
+  });
+}
+
 export function RequestDetailClient({
   initialData,
 }: {
@@ -68,36 +108,50 @@ export function RequestDetailClient({
     uploadUrl: string;
     whatsappUrl: string | null;
     expiresAt: string;
+    reminded: boolean;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  async function handleRegenerate() {
-    const ok = window.confirm(
-      "Generate a new secret link? The previous link will stop working immediately."
-    );
-    if (!ok) return;
+  const [rejectingItemId, setRejectingItemId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
+  const staffFileInputs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  async function rotateLink(mode: "reminder" | "regenerate") {
+    const msg =
+      mode === "reminder"
+        ? "Create a reminder message with a fresh link? The previous link will stop working immediately (expiry resets to 30 days)."
+        : "Generate a new secret link? The previous link will stop working immediately.";
+    if (!window.confirm(msg)) return;
+
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/requests/${encodeURIComponent(data.id)}/token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "regenerate" }),
-      });
+      const res = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode }),
+        }
+      );
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(body?.error?.message || "Could not regenerate link.");
+        setError(body?.error?.message || "Could not generate new link.");
         return;
       }
       setFreshLink({
         uploadUrl: body.uploadUrl as string,
         whatsappUrl: (body.whatsappUrl as string | null) ?? null,
         expiresAt: body.expiresAt as string,
+        reminded: mode === "reminder",
       });
       setData((prev) => ({
         ...prev,
         revokedAt: null,
         expiresAt: body.expiresAt as string,
+        lastRemindedAt:
+          mode === "reminder" ? new Date().toISOString() : prev.lastRemindedAt,
       }));
     } finally {
       setBusy(false);
@@ -105,16 +159,20 @@ export function RequestDetailClient({
   }
 
   async function handleRevoke() {
-    const ok = window.confirm(
-      "Revoke this upload link now? The client will no longer be able to upload until you generate a new link."
-    );
-    if (!ok) return;
+    if (
+      !window.confirm(
+        "Revoke this upload link now? The client cannot upload until you generate a new link."
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/requests/${encodeURIComponent(data.id)}/token`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/token`,
+        { method: "DELETE" }
+      );
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         setError(body?.error?.message || "Could not revoke link.");
@@ -127,12 +185,142 @@ export function RequestDetailClient({
     }
   }
 
+  async function handleReview(
+    itemId: string,
+    decision: "approved" | "rejected",
+    reason?: string
+  ) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/items/${encodeURIComponent(itemId)}/review`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision, reason }),
+        }
+      );
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(body?.error?.message || "Could not save review.");
+        return;
+      }
+      setRejectingItemId(null);
+      setRejectReason("");
+      setData((prev) => ({
+        ...prev,
+        status: (body.requestStatus as RequestStatus) ?? prev.status,
+        items: prev.items.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                status: body.itemStatus as RequestItemStatus,
+                rejectReason: (body.rejectReason as string | null) ?? null,
+              }
+            : item
+        ),
+      }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStaffUpload(itemId: string, fileList: FileList | null) {
+    const file = fileList?.[0];
+    if (!file) return;
+    const input = staffFileInputs.current[itemId];
+    if (input) input.value = "";
+
+    setError(null);
+    setUploadProgress((prev) => ({ ...prev, [itemId]: 0 }));
+    try {
+      const presignRes = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/items/${encodeURIComponent(itemId)}/presign`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestItemId: itemId,
+            fileName: file.name,
+            contentType: file.type,
+            size: file.size,
+          }),
+        }
+      );
+      const presignBody = await presignRes.json().catch(() => null);
+      if (!presignRes.ok) {
+        throw new Error(presignBody?.error?.message || "Could not prepare upload.");
+      }
+
+      await uploadViaXhr(
+        presignBody.url as string,
+        presignBody.fields as Record<string, string>,
+        file,
+        (pct) => setUploadProgress((prev) => ({ ...prev, [itemId]: pct }))
+      );
+
+      const confirmRes = await fetch(
+        `/api/requests/${encodeURIComponent(data.id)}/items/${encodeURIComponent(itemId)}/confirm`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pendingUploadId: presignBody.pendingUploadId as string,
+          }),
+        }
+      );
+      const confirmBody = await confirmRes.json().catch(() => null);
+      if (!confirmRes.ok) {
+        throw new Error(confirmBody?.error?.message || "Could not verify upload.");
+      }
+
+      // Refresh full request state so soft-deleted rejected files disappear cleanly.
+      const detailRes = await fetch(`/api/requests/${encodeURIComponent(data.id)}`, {
+        cache: "no-store",
+      });
+      if (detailRes.ok) {
+        const refreshed = await detailRes.json();
+        setData(refreshed.request as RequestDetailData);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploadProgress((prev) => {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      });
+    }
+  }
+
+  async function handleFileAction(
+    fileId: string,
+    mode: "preview" | "download"
+  ) {
+    setError(null);
+    const res = await fetch(
+      `/api/requests/${encodeURIComponent(data.id)}/files/${encodeURIComponent(fileId)}?mode=${mode}`,
+      { cache: "no-store" }
+    );
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.url) {
+      setError(body?.error?.message || "Could not open file.");
+      return;
+    }
+    window.open(body.url as string, "_blank", "noopener,noreferrer");
+  }
+
   async function handleCopy() {
     if (!freshLink) return;
     await navigator.clipboard.writeText(freshLink.uploadUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
+
+  const pendingCount = data.items.filter(
+    (i) => i.status === "pending" || i.status === "rejected"
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -151,8 +339,10 @@ export function RequestDetailClient({
             {data.client
               ? `${data.client.name} · ${formatPhoneDisplay(data.client.phone)}`
               : "Client"}
-            {" · "}
-            Due: {formatDueDate(data.dueDate)}
+            {" · "}Due: {formatDueDate(data.dueDate)}
+            {data.lastRemindedAt
+              ? ` · Last reminded: ${new Date(data.lastRemindedAt).toLocaleDateString("en-IN")}`
+              : ""}
           </p>
         </div>
 
@@ -181,11 +371,13 @@ export function RequestDetailClient({
         </div>
       ) : null}
 
-      {/* Link controls */}
+      {/* Link & reminder controls */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm">
-            <p className="font-semibold text-[var(--ink)]">Client Upload Link</p>
+            <p className="font-semibold text-[var(--ink)]">
+              Client Upload Link &amp; Reminder
+            </p>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
               {data.revokedAt ? (
                 <span className="font-medium text-red-700">
@@ -201,11 +393,22 @@ export function RequestDetailClient({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {pendingCount > 0 ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void rotateLink("reminder")}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--brand-hover)] disabled:opacity-60"
+              >
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                Send reminder ({pendingCount} pending)
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={busy}
-              onClick={handleRegenerate}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--brand-hover)] disabled:opacity-60"
+              onClick={() => void rotateLink("regenerate")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)] disabled:opacity-60"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Regenerate link
@@ -218,7 +421,7 @@ export function RequestDetailClient({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
               >
                 <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                Revoke link
+                Revoke
               </button>
             ) : null}
           </div>
@@ -227,31 +430,33 @@ export function RequestDetailClient({
         {freshLink ? (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900">
-              New link (shown once — previous link stopped working)
+              {freshLink.reminded
+                ? "Reminder ready (old link invalidated, expiry reset to 30 days)"
+                : "New link (shown once — previous link stopped working)"}
             </p>
             <p className="mt-1.5 break-all rounded-md border border-emerald-200 bg-white px-3 py-2 font-mono text-xs">
               {freshLink.uploadUrl}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand)] px-3 py-1.5 text-xs font-medium text-white"
-              >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? "Copied" : "Copy link"}
-              </button>
               {freshLink.whatsappUrl ? (
                 <a
                   href={freshLink.whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand)] px-3.5 py-1.5 text-xs font-medium text-white"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Send on WhatsApp
+                  {freshLink.reminded ? "Open WhatsApp Reminder" : "Send on WhatsApp"}
                 </a>
               ) : null}
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900"
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "Copied" : "Copy link"}
+              </button>
             </div>
           </div>
         ) : null}
@@ -262,61 +467,184 @@ export function RequestDetailClient({
         <h2 className="text-base font-semibold text-[var(--ink)]">
           Checklist items ({data.items.length})
         </h2>
-        {data.items.map((item) => (
-          <article
-            key={item.id}
-            className="rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-5 shadow-sm"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="font-medium text-[var(--ink)]">
-                  {item.labelEn}{" "}
-                  <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">
-                    {item.required ? "(Required)" : "(Optional)"}
+        {data.items.map((item) => {
+          const pct = uploadProgress[item.id];
+          const isRejecting = rejectingItemId === item.id;
+
+          return (
+            <article
+              key={item.id}
+              className="rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-5 shadow-sm"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-medium text-[var(--ink)]">
+                    {item.labelEn}{" "}
+                    <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">
+                      {item.required ? "(Required)" : "(Optional)"}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)]">{item.labelHi}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
+                      STATUS_STYLES[item.status] ?? "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {item.status}
                   </span>
-                </h3>
-                <p className="text-xs text-[var(--ink-muted)]">{item.labelHi}</p>
+
+                  <input
+                    ref={(el) => {
+                      staffFileInputs.current[item.id] = el;
+                    }}
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png"
+                    className="sr-only"
+                    onChange={(e) => void handleStaffUpload(item.id, e.target.files)}
+                  />
+                  <button
+                    type="button"
+                    disabled={pct !== undefined}
+                    onClick={() => staffFileInputs.current[item.id]?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)]"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    Upload for client
+                  </button>
+                </div>
               </div>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
-                  STATUS_STYLES[item.status] ?? "bg-slate-100 text-slate-700"
-                }`}
-              >
-                {item.status}
-              </span>
-            </div>
 
-            {item.rejectReason ? (
-              <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
-                Rejection reason: {item.rejectReason}
-              </p>
-            ) : null}
+              {pct !== undefined ? (
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--brand)] transition-all"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              ) : null}
 
-            <div className="mt-3 border-t border-[var(--border)] pt-3 text-xs text-[var(--ink-muted)]">
-              {item.files.length === 0 ? (
-                <p>No files uploaded yet.</p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {item.files.map((file) => (
-                    <li
-                      key={file.id}
-                      className="flex flex-wrap items-center justify-between gap-2 text-[var(--ink)]"
+              {item.rejectReason ? (
+                <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                  Rejection reason: {item.rejectReason}
+                </p>
+              ) : null}
+
+              {/* Uploaded files */}
+              <div className="mt-3 border-t border-[var(--border)] pt-3 text-xs">
+                {item.files.length === 0 ? (
+                  <p className="text-[var(--ink-muted)]">No files uploaded yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {item.files.map((file) => (
+                      <li
+                        key={file.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-[var(--ink)]">
+                            {file.originalName}
+                          </p>
+                          <p className="text-[11px] text-[var(--ink-muted)]">
+                            {formatBytes(file.size)} · uploaded by {file.uploadedByRole}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleFileAction(file.id, "preview")}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-white px-2 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--brand-soft)]"
+                          >
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            Preview
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleFileAction(file.id, "download")}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-white px-2 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--brand-soft)]"
+                          >
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                            Download
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Approve / Reject controls */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {item.files.length > 0 && item.status !== "approved" ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleReview(item.id, "approved")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Approve
+                  </button>
+                ) : null}
+
+                {item.status !== "rejected" && item.files.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setRejectingItemId(item.id);
+                      setRejectReason("");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
+                  >
+                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reject
+                  </button>
+                ) : null}
+              </div>
+
+              {isRejecting ? (
+                <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 space-y-2">
+                  <label className="block text-xs font-medium text-red-950">
+                    Reason shown to the client
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    placeholder="e.g. Photo is blurry — please upload a clearer scan"
+                    className="block w-full rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-red-400"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || rejectReason.trim().length < 3}
+                      onClick={() =>
+                        void handleReview(item.id, "rejected", rejectReason.trim())
+                      }
+                      className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                     >
-                      <span className="truncate font-medium">
-                        {file.originalName}
-                      </span>
-                      <span className="text-[var(--ink-muted)]">
-                        {formatBytes(file.size)} · {file.uploadedByRole}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </article>
-        ))}
+                      Confirm reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRejectingItemId(null)}
+                      className="rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ink)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </article>
+          );
+        })}
+
         <p className="text-xs text-[var(--ink-muted)]">
-          Approve/reject controls, staff upload, reminders, and file previews arrive in Milestone 5. Single-file &amp; ZIP downloads arrive in Milestone 6.
+          ZIP download, manual delete, and scheduled auto-delete arrive in Milestone 6.
         </p>
       </section>
     </div>
